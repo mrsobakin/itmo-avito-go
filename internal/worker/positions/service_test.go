@@ -226,6 +226,27 @@ func TestPositionCancelsQueuedRequest(t *testing.T) {
 	assert.Equal(t, int64(1), e.count(t, "tripgo.position_requests", requestSuccess))
 }
 
+func TestPositionDuringScanSkipsReadTrip(t *testing.T) {
+	e := newEnv(t, nil)
+	trips := staleTrips(2)
+	e.trips.EXPECT().ListStale(gomock.Any(), staleAfter, nil, uint64(batchSize)).
+		DoAndReturn(func(ctx context.Context, _ time.Duration, _ *model.StaleTrip, _ uint64) ([]model.StaleTrip, error) {
+			e.service.Cancel(ctx, trips[0].ID)
+
+			return trips, nil
+		})
+
+	e.service.scan(t.Context())
+
+	require.Equal(t, 1, e.service.queue.len())
+	assert.Zero(t, e.count(t, "tripgo.position_requests", requestCancelled))
+
+	e.expectScan(trips...)
+	e.service.scan(t.Context())
+
+	assert.Equal(t, 2, e.service.queue.len())
+}
+
 func TestFullQueueDropsInsteadOfBlocking(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.QueueSize = 2 })
 	e.expectScan(staleTrips(5)...)

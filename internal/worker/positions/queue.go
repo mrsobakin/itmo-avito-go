@@ -59,12 +59,13 @@ type queue struct {
 	ready    *sync.Cond
 	tasks    taskHeap
 	tracked  map[uuid.UUID]*task
+	fresh    map[uuid.UUID]struct{}
 	capacity int
 	closed   bool
 }
 
 func newQueue(capacity int) *queue {
-	q := &queue{tracked: map[uuid.UUID]*task{}, capacity: capacity}
+	q := &queue{tracked: map[uuid.UUID]*task{}, fresh: map[uuid.UUID]struct{}{}, capacity: capacity}
 	q.ready = sync.NewCond(&q.mu)
 
 	return q
@@ -75,6 +76,10 @@ func (q *queue) push(t *task) (queued bool, dropped *task) {
 	defer q.mu.Unlock()
 
 	if _, ok := q.tracked[t.trip.ID]; ok {
+		return false, nil
+	}
+
+	if _, ok := q.fresh[t.trip.ID]; ok {
 		return false, nil
 	}
 
@@ -138,6 +143,8 @@ func (q *queue) cancel(id uuid.UUID) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
+	q.fresh[id] = struct{}{}
+
 	t, ok := q.tracked[id]
 	if !ok || t.index < 0 {
 		return false
@@ -147,6 +154,13 @@ func (q *queue) cancel(id uuid.UUID) bool {
 	delete(q.tracked, id)
 
 	return true
+}
+
+func (q *queue) forgetFresh() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	clear(q.fresh)
 }
 
 func (q *queue) close() {

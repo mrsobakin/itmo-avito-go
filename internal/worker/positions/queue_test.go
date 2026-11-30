@@ -58,6 +58,10 @@ func TestQueueKeepsInflightTripTracked(t *testing.T) {
 
 	q.done(inflight)
 	queued, _ = q.push(&task{trip: value})
+	assert.False(t, queued)
+
+	q.forgetFresh()
+	queued, _ = q.push(&task{trip: value})
 	assert.True(t, queued)
 }
 

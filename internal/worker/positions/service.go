@@ -138,6 +138,8 @@ func (s *Service) scan(ctx context.Context) {
 	ctx, span := s.deps.Tracer.Start(ctx, "positions.scan")
 	defer span.End()
 
+	s.queue.forgetFresh()
+
 	var (
 		after *model.StaleTrip
 		read  int64
