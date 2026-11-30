@@ -79,25 +79,17 @@ func (s *Service) Start(ctx context.Context) {
 
 func (s *Service) Stop(ctx context.Context) error {
 	s.stopScanner()
-	s.scanner.Wait()
-	s.deps.Logger.InfoContext(ctx, "stale trip scanner stopped")
 
+	if !wait(ctx, &s.scanner) {
+		s.cancelWork()
+		return fmt.Errorf("stop stale trip scanner: %w", ctx.Err())
+	}
+
+	s.deps.Logger.InfoContext(ctx, "stale trip scanner stopped")
 	s.queue.close()
 
-	drained := make(chan struct{})
-	go func() {
-		s.workers.Wait()
-		close(drained)
-	}()
-
 	var err error
-
-	select {
-	case <-drained:
-	case <-ctx.Done():
-		s.cancelWork()
-		<-drained
-
+	if !wait(ctx, &s.workers) {
 		err = fmt.Errorf("drain position requests: %w", ctx.Err())
 	}
 
@@ -105,6 +97,21 @@ func (s *Service) Stop(ctx context.Context) error {
 	s.deps.Logger.InfoContext(ctx, "position request workers stopped", "abandoned", s.queue.len())
 
 	return err
+}
+
+func wait(ctx context.Context, wg *sync.WaitGroup) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (s *Service) Cancel(ctx context.Context, tripID uuid.UUID) {

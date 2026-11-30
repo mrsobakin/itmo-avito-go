@@ -434,3 +434,56 @@ func TestStopTimeoutCancelsInflightRequests(t *testing.T) {
 
 	require.ErrorIs(t, e.service.Stop(ctx), context.Canceled)
 }
+
+func TestStopTimeoutDoesNotWaitForStuckWorker(t *testing.T) {
+	e := newEnv(t, nil)
+	e.expectScan(staleTrips(1)...)
+	e.service.scan(t.Context())
+
+	started, release := make(chan struct{}), make(chan struct{})
+	e.push.EXPECT().RequestPosition(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _ model.StaleTrip) error {
+			close(started)
+			<-ctx.Done()
+			<-release
+
+			return ctx.Err()
+		})
+
+	e.service.Start(t.Context())
+	<-started
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, e.service.Stop(ctx), context.Canceled)
+
+	close(release)
+	e.service.workers.Wait()
+}
+
+func TestStopTimeoutDoesNotWaitForStuckScanner(t *testing.T) {
+	e := newEnv(t, nil)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	e.trips.EXPECT().ListStale(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(context.Context, time.Duration, *model.StaleTrip, uint64) ([]model.StaleTrip, error) {
+			close(started)
+			<-release
+
+			return nil, nil
+		})
+
+	e.service.Start(t.Context())
+	e.ticker.c <- base
+	<-started
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, e.service.Stop(ctx), context.Canceled)
+
+	close(release)
+	e.service.scanner.Wait()
+	e.service.workers.Wait()
+}
