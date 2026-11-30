@@ -181,7 +181,7 @@ func (s *Service) enqueue(ctx context.Context, t *task) bool {
 		s.deps.Logger.WarnContext(ctx, "position request queue is full, trip dropped", "trip_id", dropped.trip.ID)
 	}
 
-	return queued || dropped == nil
+	return dropped == nil
 }
 
 func (s *Service) runWorker(ctx context.Context) {

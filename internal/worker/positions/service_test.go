@@ -250,8 +250,8 @@ func TestFullQueueEvictsFreshestTrip(t *testing.T) {
 	e.service.scan(t.Context())
 
 	assert.Equal(t, int64(3), e.count(t, "tripgo.stale_checks", checkQueued))
-	assert.Equal(t, int64(1), e.count(t, "tripgo.stale_checks", checkDuplicate))
-	assert.Equal(t, int64(2), e.count(t, "tripgo.stale_checks", checkDropped))
+	assert.Zero(t, e.count(t, "tripgo.stale_checks", checkDuplicate))
+	assert.Equal(t, int64(1), e.count(t, "tripgo.stale_checks", checkDropped))
 
 	gomock.InOrder(
 		e.push.EXPECT().RequestPosition(gomock.Any(), trips[0]).Return(nil),
@@ -279,6 +279,19 @@ func TestScanStopsReadingAfterDrop(t *testing.T) {
 	e.service.scan(t.Context())
 
 	assert.Equal(t, 50, e.service.queue.len())
+	assert.Equal(t, int64(1), e.count(t, "tripgo.stale_checks", checkDropped))
+}
+
+func TestScanStopsReadingAfterEviction(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.QueueSize = batchSize })
+	trips := staleTrips(2*batchSize + 1)
+	e.expectScan(trips[len(trips)-1])
+	e.service.scan(t.Context())
+
+	e.expectPages(t, trips[:len(trips)-1]).Times(1)
+	e.service.scan(t.Context())
+
+	assert.Equal(t, batchSize, e.service.queue.len())
 	assert.Equal(t, int64(1), e.count(t, "tripgo.stale_checks", checkDropped))
 }
 
