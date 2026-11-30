@@ -14,6 +14,8 @@ type trips interface {
 	Create(ctx context.Context, input model.CreateTripInput) (model.CreateTripResult, error)
 	Get(ctx context.Context, id uuid.UUID) (trip.Trip, error)
 	Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error)
+	Save(ctx context.Context, input model.SavePositionInput) (trip.Position, error)
+	List(ctx context.Context, tripID uuid.UUID) ([]trip.Position, error)
 }
 
 type pinger interface {

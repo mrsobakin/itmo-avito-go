@@ -88,6 +88,36 @@ func (mr *MocktripsMockRecorder) Get(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*Mocktrips)(nil).Get), ctx, id)
 }
 
+// List mocks base method.
+func (m *Mocktrips) List(ctx context.Context, tripID uuid.UUID) ([]trip.Position, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "List", ctx, tripID)
+	ret0, _ := ret[0].([]trip.Position)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// List indicates an expected call of List.
+func (mr *MocktripsMockRecorder) List(ctx, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*Mocktrips)(nil).List), ctx, tripID)
+}
+
+// Save mocks base method.
+func (m *Mocktrips) Save(ctx context.Context, input model.SavePositionInput) (trip.Position, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Save", ctx, input)
+	ret0, _ := ret[0].(trip.Position)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Save indicates an expected call of Save.
+func (mr *MocktripsMockRecorder) Save(ctx, input any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*Mocktrips)(nil).Save), ctx, input)
+}
+
 // Mockpinger is a mock of pinger interface.
 type Mockpinger struct {
 	ctrl     *gomock.Controller
