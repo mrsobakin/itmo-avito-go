@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.uber.org/mock/gomock"
 
 	"github.com/mrsobakin/itmo-avito-go/api"
 	"github.com/mrsobakin/itmo-avito-go/internal/domain/trip"
@@ -29,25 +30,7 @@ import (
 	"github.com/mrsobakin/itmo-avito-go/internal/http/trip/finish"
 	"github.com/mrsobakin/itmo-avito-go/internal/http/trip/get"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/telemetry"
-	"github.com/mrsobakin/itmo-avito-go/internal/model"
 )
-
-type fakeTrips struct {
-	get    func(id uuid.UUID) (trip.Trip, error)
-	finish func(id uuid.UUID) (trip.Trip, error)
-}
-
-func (f fakeTrips) Create(context.Context, model.CreateTripInput) (model.CreateTripResult, error) {
-	return model.CreateTripResult{Trip: trip.Trip{ID: uuid.New(), Status: trip.StatusActive}, Created: true}, nil
-}
-
-func (f fakeTrips) Get(_ context.Context, id uuid.UUID) (trip.Trip, error) { return f.get(id) }
-
-func (f fakeTrips) Finish(_ context.Context, id uuid.UUID) (trip.Trip, error) { return f.finish(id) }
-
-type fakePinger struct{}
-
-func (fakePinger) Ping(context.Context) error { return nil }
 
 type env struct {
 	handler http.Handler
@@ -56,7 +39,7 @@ type env struct {
 	metrics *sdkmetric.ManualReader
 }
 
-func newEnv(t *testing.T, trips fakeTrips) env {
+func newEnv(t *testing.T, trips *Mocktrips) env {
 	t.Helper()
 
 	e := env{logs: &bytes.Buffer{}, spans: tracetest.NewSpanRecorder(), metrics: sdkmetric.NewManualReader()}
@@ -67,7 +50,7 @@ func newEnv(t *testing.T, trips fakeTrips) env {
 		Create: create.New(trips),
 		Get:    get.New(trips),
 		Finish: finish.New(trips),
-		Health: health.New(fakePinger{}, time.Second),
+		Health: health.New(NewMockpinger(gomock.NewController(t)), time.Second),
 	}, router.Telemetry{
 		Logger:         telemetry.NewLogger(e.logs, slog.LevelInfo, "trip-service"),
 		TracerProvider: tracerProvider,
@@ -103,7 +86,9 @@ func (e env) logRecords(t *testing.T) []map[string]any {
 
 func TestRequestLogUsesRouteTemplateAndTraceContext(t *testing.T) {
 	id := uuid.New()
-	e := newEnv(t, fakeTrips{get: func(uuid.UUID) (trip.Trip, error) { return trip.Trip{}, trip.ErrTripNotFound }})
+	trips := NewMocktrips(gomock.NewController(t))
+	trips.EXPECT().Get(gomock.Any(), id).Return(trip.Trip{}, trip.ErrTripNotFound)
+	e := newEnv(t, trips)
 
 	w := e.do(http.MethodGet, "/api/v1/trips/"+id.String(), "")
 
@@ -128,11 +113,12 @@ func TestRequestLogUsesRouteTemplateAndTraceContext(t *testing.T) {
 }
 
 func TestServerErrorIsLoggedOnceAtErrorLevel(t *testing.T) {
-	e := newEnv(t, fakeTrips{finish: func(uuid.UUID) (trip.Trip, error) {
-		return trip.Trip{}, errors.New("connection refused")
-	}})
+	id := uuid.New()
+	trips := NewMocktrips(gomock.NewController(t))
+	trips.EXPECT().Finish(gomock.Any(), id).Return(trip.Trip{}, errors.New("connection refused"))
+	e := newEnv(t, trips)
 
-	w := e.do(http.MethodPost, "/api/v1/trips/"+uuid.NewString()+"/finish", "")
+	w := e.do(http.MethodPost, "/api/v1/trips/"+id.String()+"/finish", "")
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.NotContains(t, w.Body.String(), "connection refused")
@@ -149,9 +135,12 @@ func TestServerErrorIsLoggedOnceAtErrorLevel(t *testing.T) {
 }
 
 func TestRecoverReturnsInternalError(t *testing.T) {
-	e := newEnv(t, fakeTrips{get: func(uuid.UUID) (trip.Trip, error) { panic("boom") }})
+	id := uuid.New()
+	trips := NewMocktrips(gomock.NewController(t))
+	trips.EXPECT().Get(gomock.Any(), id).Do(func(context.Context, uuid.UUID) { panic("boom") })
+	e := newEnv(t, trips)
 
-	w := e.do(http.MethodGet, "/api/v1/trips/"+uuid.NewString(), "")
+	w := e.do(http.MethodGet, "/api/v1/trips/"+id.String(), "")
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	var problem api.Problem
@@ -185,7 +174,7 @@ func TestInvalidBodyIsRejected(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEnv(t, fakeTrips{})
+			e := newEnv(t, NewMocktrips(gomock.NewController(t)))
 
 			w := e.do(http.MethodPost, "/api/v1/trips", tt.body)
 
@@ -199,7 +188,11 @@ func TestInvalidBodyIsRejected(t *testing.T) {
 }
 
 func TestMetricsUseRouteTemplate(t *testing.T) {
-	e := newEnv(t, fakeTrips{get: func(id uuid.UUID) (trip.Trip, error) { return trip.Trip{ID: id}, nil }})
+	trips := NewMocktrips(gomock.NewController(t))
+	trips.EXPECT().Get(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, id uuid.UUID) (trip.Trip, error) { return trip.Trip{ID: id}, nil }).
+		Times(2)
+	e := newEnv(t, trips)
 
 	e.do(http.MethodGet, "/api/v1/trips/"+uuid.NewString(), "")
 	e.do(http.MethodGet, "/api/v1/trips/"+uuid.NewString(), "")
