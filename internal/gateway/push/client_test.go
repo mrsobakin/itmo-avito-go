@@ -53,7 +53,10 @@ func TestRequestPosition(t *testing.T) {
 }
 
 func TestRequestPositionStatusErrors(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+	for _, status := range []int{
+		http.StatusOK, http.StatusNoContent,
+		http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable,
+	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			client := newClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
 

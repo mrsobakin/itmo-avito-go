@@ -87,7 +87,7 @@ func (c *Client) RequestPosition(ctx context.Context, value model.StaleTrip) err
 		_ = resp.Body.Close()
 	}()
 
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+	if resp.StatusCode != http.StatusAccepted {
 		return &StatusError{StatusCode: resp.StatusCode}
 	}
 
