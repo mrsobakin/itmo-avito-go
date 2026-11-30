@@ -13,7 +13,7 @@ import (
 	"github.com/mrsobakin/itmo-avito-go/internal/model"
 )
 
-const silentSince = "GREATEST(last_position_at, started_at)"
+const silentSince = "COALESCE(last_position_at, started_at)"
 
 func (r *Repository) UpdateLastPosition(ctx context.Context, id uuid.UUID, at time.Time) error {
 	err := r.db.Exec(ctx, postgres.SQL.Update(tripsTable).

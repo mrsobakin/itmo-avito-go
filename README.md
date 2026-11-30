@@ -102,21 +102,21 @@ container ---> все пакеты
 ### Запрос выборки и индекс
 
 ```sql
-SELECT id, driver_id, GREATEST(last_position_at, started_at) FROM trips
+SELECT id, driver_id, COALESCE(last_position_at, started_at) FROM trips
 WHERE status = 'active'
-  AND GREATEST(last_position_at, started_at) < now() - make_interval(secs => $1)
-  AND (GREATEST(last_position_at, started_at), id) > ($2, $3) -- со второй порции
-ORDER BY GREATEST(last_position_at, started_at), id
+  AND COALESCE(last_position_at, started_at) < now() - make_interval(secs => $1)
+  AND (COALESCE(last_position_at, started_at), id) > ($2, $3) -- со второй порции
+ORDER BY COALESCE(last_position_at, started_at), id
 LIMIT $4
 ```
 
 ```sql
 CREATE INDEX CONCURRENTLY trips_active_silent_since_idx
-    ON trips ((GREATEST(last_position_at, started_at)), id)
+    ON trips ((COALESCE(last_position_at, started_at)), id)
     WHERE status = 'active';
 ```
 
-Индекс частичный, так как завершённых поездок со временем станет большинство, а сканер их не читает. Ключ индекса совпадает с ключом сортировки, поэтому условие по времени, продолжение порции и `ORDER BY ... LIMIT` выполняются одним index scan без сортировки. `id` в ключе нужен, чтобы поездки с одинаковым временем не терялись и не читались дважды на границе порций. `GREATEST`, а не `COALESCE`, нужен, чтобы координата с `recorded_at` раньше `started_at` (например, с отстающими часами устройства) не сделала свежую поездку устаревшей. `status = 'active'` записан литералом: с параметром планировщик не может доказать, что частичный индекс подходит.
+Индекс частичный, так как завершённых поездок со временем станет большинство, а сканер их не читает. Ключ индекса совпадает с ключом сортировки, поэтому условие по времени, продолжение порции и `ORDER BY ... LIMIT` выполняются одним index scan без сортировки. `id` в ключе нужен, чтобы поездки с одинаковым временем не терялись и не читались дважды на границе порций. `COALESCE` отсчитывает молчание от последней координаты, даже если она записана раньше начала поездки, а `started_at` берёт, только пока координат нет. `status = 'active'` записан литералом: с параметром планировщик не может доказать, что частичный индекс подходит.
 
 ### Сохранение координаты
 
@@ -126,7 +126,7 @@ CREATE INDEX CONCURRENTLY trips_active_silent_since_idx
 
 ### Выборка батчами
 
-Сканер читает порции по `POSITION_SCAN_BATCH_SIZE` с продолжением по ключу `(GREATEST(last_position_at, started_at), id)`, без `OFFSET`. Порции читаются, пока не кончатся или пока очередь не перестанет принимать. Сколько строк прочитано за тик, видно в `tripgo.stale_checks.rows_read`.
+Сканер читает порции по `POSITION_SCAN_BATCH_SIZE` с продолжением по ключу `(COALESCE(last_position_at, started_at), id)`, без `OFFSET`. Порции читаются, пока не кончатся или пока очередь не перестанет принимать. Сколько строк прочитано за тик, видно в `tripgo.stale_checks.rows_read`.
 
 ### Приоритетная очередь
 

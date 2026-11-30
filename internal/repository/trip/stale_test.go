@@ -85,7 +85,7 @@ func TestListStale(t *testing.T) {
 	assert.Contains(t, ids, stalePosition.ID)
 	assert.NotContains(t, ids, fresh.ID)
 	assert.NotContains(t, ids, freshPosition.ID)
-	assert.NotContains(t, ids, positionBeforeStart.ID)
+	assert.Contains(t, ids, positionBeforeStart.ID)
 	assert.NotContains(t, ids, completed.ID)
 	assert.Less(t, slices.Index(ids, noPositions.ID), slices.Index(ids, stalePosition.ID))
 }
