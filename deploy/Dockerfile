@@ -11,5 +11,5 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/trip-service /trip-service
 USER nonroot:nonroot
-EXPOSE 8080
+EXPOSE 8080 9091
 ENTRYPOINT ["/trip-service"]

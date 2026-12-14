@@ -25,6 +25,7 @@ var (
 type deps struct {
 	trips     *MocktripRepository
 	completed *Mockcounter
+	events    *MockeventPublisher
 	usecase   *finish.Usecase
 }
 
@@ -34,8 +35,8 @@ func newDeps(t *testing.T) deps {
 	tx.EXPECT().Do(gomock.Any(), gomock.Any()).AnyTimes().
 		DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 
-	d := deps{trips: NewMocktripRepository(ctrl), completed: NewMockcounter(ctrl)}
-	d.usecase = finish.New(d.trips, tx, d.completed, slog.New(slog.DiscardHandler), func() time.Time { return now })
+	d := deps{trips: NewMocktripRepository(ctrl), completed: NewMockcounter(ctrl), events: NewMockeventPublisher(ctrl)}
+	d.usecase = finish.New(d.trips, tx, d.completed, d.events, slog.New(slog.DiscardHandler), func() time.Time { return now })
 
 	return d
 }
@@ -69,11 +70,27 @@ func TestFinish(t *testing.T) {
 		Reason: "trip finished",
 	}).Return(nil)
 	d.completed.EXPECT().Inc(gomock.Any())
+	d.events.EXPECT().TripCompleted(gomock.Any(), want).Return(nil)
 
 	got, err := d.usecase.Finish(context.Background(), active.ID)
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestFinishPublishErrorDoesNotFail(t *testing.T) {
+	d := newDeps(t)
+	active := activeTrip()
+	d.trips.EXPECT().GetForUpdate(gomock.Any(), active.ID).Return(active, nil)
+	d.trips.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
+	d.trips.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
+	d.completed.EXPECT().Inc(gomock.Any())
+	d.events.EXPECT().TripCompleted(gomock.Any(), gomock.Any()).Return(errors.New("broker unavailable"))
+
+	got, err := d.usecase.Finish(context.Background(), active.ID)
+
+	require.NoError(t, err)
+	assert.Equal(t, trip.StatusCompleted, got.Status)
 }
 
 func TestFinishCompletedTrip(t *testing.T) {

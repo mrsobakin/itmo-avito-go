@@ -11,6 +11,7 @@ import (
 type CreateTripInput struct {
 	Params         trip.Params
 	IdempotencyKey *uuid.UUID
+	CommandID      *uuid.UUID
 }
 
 type CreateTripResult struct {

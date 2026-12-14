@@ -24,23 +24,25 @@ var (
 )
 
 type deps struct {
-	trips   *MocktripRepository
-	keys    *MockidempotencyRepository
-	tx      *MocktxManager
-	created *Mockcounter
-	usecase *create.Usecase
+	trips    *MocktripRepository
+	keys     *MockidempotencyRepository
+	commands *MockcommandRepository
+	tx       *MocktxManager
+	created  *Mockcounter
+	usecase  *create.Usecase
 }
 
 func newDeps(t *testing.T) deps {
 	ctrl := gomock.NewController(t)
 	d := deps{
-		trips:   NewMocktripRepository(ctrl),
-		keys:    NewMockidempotencyRepository(ctrl),
-		tx:      NewMocktxManager(ctrl),
-		created: NewMockcounter(ctrl),
+		trips:    NewMocktripRepository(ctrl),
+		keys:     NewMockidempotencyRepository(ctrl),
+		commands: NewMockcommandRepository(ctrl),
+		tx:       NewMocktxManager(ctrl),
+		created:  NewMockcounter(ctrl),
 	}
 
-	d.usecase = create.New(d.trips, d.keys, d.tx, d.created, slog.New(slog.DiscardHandler), keyTTL,
+	d.usecase = create.New(d.trips, d.keys, d.commands, d.tx, d.created, slog.New(slog.DiscardHandler), keyTTL,
 		func() time.Time { return now })
 
 	return d
@@ -238,6 +240,70 @@ func TestCreateIdempotencyStorageErrors(t *testing.T) {
 			_, err := d.usecase.Create(context.Background(), model.CreateTripInput{Params: params(), IdempotencyKey: &key})
 
 			require.ErrorIs(t, err, errDB)
+		})
+	}
+}
+
+func TestCreateByCommand(t *testing.T) {
+	d := newDeps(t)
+	commandID := uuid.New()
+
+	var saved trip.Trip
+	d.expectTx()
+	d.commands.EXPECT().Save(gomock.Any(), commandID, gomock.Any()).
+		Return(true, nil)
+	d.trips.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, value trip.Trip) error {
+		saved = value
+		return nil
+	})
+	d.trips.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
+	d.created.EXPECT().Inc(gomock.Any())
+
+	result, err := d.usecase.Create(context.Background(), model.CreateTripInput{Params: params(), CommandID: &commandID})
+
+	require.NoError(t, err)
+	assert.True(t, result.Created)
+	assert.Equal(t, saved, result.Trip)
+}
+
+func TestCreateByCommandDuplicate(t *testing.T) {
+	d := newDeps(t)
+	commandID := uuid.New()
+
+	d.expectTx()
+	d.commands.EXPECT().Save(gomock.Any(), commandID, gomock.Any()).Return(false, nil)
+
+	result, err := d.usecase.Create(context.Background(), model.CreateTripInput{Params: params(), CommandID: &commandID})
+
+	require.NoError(t, err)
+	assert.False(t, result.Created)
+}
+
+func TestCreateByCommandErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		want   error
+		expect func(d deps, commandID uuid.UUID)
+	}{
+		{name: "save command", want: errDB, expect: func(d deps, commandID uuid.UUID) {
+			d.commands.EXPECT().Save(gomock.Any(), commandID, gomock.Any()).Return(false, errDB)
+		}},
+		{name: "driver busy", want: trip.ErrDriverBusy, expect: func(d deps, commandID uuid.UUID) {
+			d.commands.EXPECT().Save(gomock.Any(), commandID, gomock.Any()).Return(true, nil)
+			d.trips.EXPECT().Save(gomock.Any(), gomock.Any()).Return(trip.ErrDriverBusy)
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDeps(t)
+			commandID := uuid.New()
+			d.expectTx()
+			tt.expect(d, commandID)
+
+			_, err := d.usecase.Create(context.Background(), model.CreateTripInput{Params: params(), CommandID: &commandID})
+
+			require.ErrorIs(t, err, tt.want)
 		})
 	}
 }

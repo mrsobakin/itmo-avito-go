@@ -16,6 +16,7 @@ type Usecase struct {
 	trips     tripRepository
 	txManager txManager
 	completed counter
+	events    eventPublisher
 	logger    *slog.Logger
 	now       func() time.Time
 }
@@ -24,6 +25,7 @@ func New(
 	trips tripRepository,
 	txManager txManager,
 	completed counter,
+	events eventPublisher,
 	logger *slog.Logger,
 	now func() time.Time,
 ) *Usecase {
@@ -31,6 +33,7 @@ func New(
 		trips:     trips,
 		txManager: txManager,
 		completed: completed,
+		events:    events,
 		logger:    logger,
 		now:       now,
 	}
@@ -69,6 +72,10 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 
 	u.completed.Inc(ctx)
 	u.logger.InfoContext(ctx, "trip completed", "trip_id", value.ID)
+
+	if err := u.events.TripCompleted(ctx, value); err != nil {
+		u.logger.ErrorContext(ctx, "trip completed event lost", "trip_id", value.ID, "error", err)
+	}
 
 	return value, nil
 }

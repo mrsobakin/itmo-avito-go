@@ -21,6 +21,10 @@ type (
 		Do(ctx context.Context, fn func(ctx context.Context) error) error
 	}
 
+	eventPublisher interface {
+		TripCompleted(ctx context.Context, value trip.Trip) error
+	}
+
 	counter interface {
 		Inc(ctx context.Context)
 	}

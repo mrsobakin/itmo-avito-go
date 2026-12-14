@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type Config struct {
 	HTTP              HTTP
+	GRPCAddr          string
 	Database          Database
 	LogLevel          slog.Level
 	ShutdownTimeout   time.Duration
@@ -18,6 +20,7 @@ type Config struct {
 	ServiceName       string
 	Positions         Positions
 	Push              Push
+	Broker            Broker
 }
 
 type Positions struct {
@@ -29,8 +32,17 @@ type Positions struct {
 }
 
 type Push struct {
-	URL            string
+	GRPCAddr       string
 	RequestTimeout time.Duration
+}
+
+type Broker struct {
+	Brokers        []string
+	RequestTimeout time.Duration
+	EventsTopic    string
+	CommandsTopic  string
+	DLQTopic       string
+	ConsumerGroup  string
 }
 
 type HTTP struct {
@@ -60,6 +72,7 @@ func Load() (Config, error) {
 			WriteTimeout:      l.duration("HTTP_WRITE_TIMEOUT"),
 			IdleTimeout:       l.duration("HTTP_IDLE_TIMEOUT"),
 		},
+		GRPCAddr: l.string("GRPC_ADDR"),
 		Database: Database{
 			URL:             l.string("DATABASE_URL"),
 			MaxConns:        l.int32("DATABASE_MAX_CONNS"),
@@ -80,8 +93,16 @@ func Load() (Config, error) {
 			ScanBatchSize: l.positiveUint("POSITION_SCAN_BATCH_SIZE"),
 		},
 		Push: Push{
-			URL:            l.string("PUSH_HTTP_URL"),
+			GRPCAddr:       l.string("PUSH_GRPC_ADDR"),
 			RequestTimeout: l.duration("PUSH_REQUEST_TIMEOUT"),
+		},
+		Broker: Broker{
+			Brokers:        l.list("BROKER_BROKERS"),
+			RequestTimeout: l.duration("BROKER_REQUEST_TIMEOUT"),
+			EventsTopic:    l.string("TRIP_EVENTS_TOPIC"),
+			CommandsTopic:  l.string("TRIP_COMMANDS_TOPIC"),
+			DLQTopic:       l.string("TRIP_COMMANDS_DLQ_TOPIC"),
+			ConsumerGroup:  l.string("CONSUMER_GROUP"),
 		},
 	}
 
@@ -93,6 +114,10 @@ func Load() (Config, error) {
 
 	if cfg.Database.MinConns > cfg.Database.MaxConns {
 		return Config{}, errors.New("DATABASE_MIN_CONNS must not exceed DATABASE_MAX_CONNS")
+	}
+
+	if cfg.Broker.RequestTimeout >= cfg.HTTP.WriteTimeout {
+		return Config{}, errors.New("BROKER_REQUEST_TIMEOUT must be less than HTTP_WRITE_TIMEOUT")
 	}
 
 	return cfg, nil
@@ -113,6 +138,27 @@ func (l *loader) string(name string) string {
 	}
 
 	return value
+}
+
+func (l *loader) list(name string) []string {
+	raw := l.string(name)
+	if raw == "" {
+		return nil
+	}
+
+	var values []string
+
+	for value := range strings.SplitSeq(raw, ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			values = append(values, value)
+		}
+	}
+
+	if len(values) == 0 {
+		l.fail("%s must contain at least one value", name)
+	}
+
+	return values
 }
 
 func (l *loader) duration(name string) time.Duration {
