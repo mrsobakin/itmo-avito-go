@@ -17,6 +17,7 @@ import (
 type Usecase struct {
 	trips     tripRepository
 	keys      idempotencyRepository
+	commands  commandRepository
 	txManager txManager
 	created   counter
 	logger    *slog.Logger
@@ -27,6 +28,7 @@ type Usecase struct {
 func New(
 	trips tripRepository,
 	keys idempotencyRepository,
+	commands commandRepository,
 	txManager txManager,
 	created counter,
 	logger *slog.Logger,
@@ -36,6 +38,7 @@ func New(
 	return &Usecase{
 		trips:     trips,
 		keys:      keys,
+		commands:  commands,
 		txManager: txManager,
 		created:   created,
 		logger:    logger,
@@ -53,12 +56,16 @@ func (u *Usecase) Create(ctx context.Context, input model.CreateTripInput) (mode
 	result := model.CreateTripResult{Trip: value, Created: true}
 
 	err = u.txManager.Do(ctx, func(ctx context.Context) error {
-		if input.IdempotencyKey == nil {
-			return u.save(ctx, value)
-		}
-
 		var err error
-		result, err = u.createIdempotent(ctx, value, input.Params, *input.IdempotencyKey)
+
+		switch {
+		case input.CommandID != nil:
+			result, err = u.createByCommand(ctx, value, *input.CommandID)
+		case input.IdempotencyKey != nil:
+			result, err = u.createIdempotent(ctx, value, input.Params, *input.IdempotencyKey)
+		default:
+			err = u.save(ctx, value)
+		}
 
 		return err
 	})
@@ -119,6 +126,19 @@ func (u *Usecase) createIdempotent(
 
 	record := model.IdempotencyRecord{RequestHash: hash, TripID: value.ID}
 	if err := u.keys.Save(ctx, key, record, value.StartedAt); err != nil {
+		return model.CreateTripResult{}, err
+	}
+
+	return model.CreateTripResult{Trip: value, Created: true}, nil
+}
+
+func (u *Usecase) createByCommand(ctx context.Context, value trip.Trip, commandID uuid.UUID) (model.CreateTripResult, error) {
+	inserted, err := u.commands.Save(ctx, commandID, value.ID)
+	if err != nil || !inserted {
+		return model.CreateTripResult{}, err
+	}
+
+	if err := u.save(ctx, value); err != nil {
 		return model.CreateTripResult{}, err
 	}
 

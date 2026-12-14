@@ -1,10 +1,21 @@
 .PHONY: generate migrate migrate-down run lint test test-integration docker-build docker-run
 
+PUSH_PROTO := push/v1/push.proto
+PUSH_GO_PACKAGE := github.com/mrsobakin/itmo-avito-go/internal/generated/push/v1
+
 -include .env
 export
 
 generate:
 	go tool oapi-codegen -config oapi-codegen.yaml -o api/api.gen.go contracts/openapi/trip-service.openapi.yaml
+	protoc \
+		--plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" \
+		--plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" \
+		--go_out=internal/generated --go_opt=paths=source_relative \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		--go_opt=M$(PUSH_PROTO)=$(PUSH_GO_PACKAGE) --go-grpc_opt=M$(PUSH_PROTO)=$(PUSH_GO_PACKAGE) \
+		-I contracts/proto \
+		contracts/proto/trip/v1/trip_service.proto contracts/proto/$(PUSH_PROTO)
 	go generate ./...
 
 migrate:
@@ -26,7 +37,7 @@ test:
 	@go tool cover -func=coverage.out | tail -1 | sed 's/^total:/coverage total:/'
 
 test-integration:
-	go test -race -count=1 -tags integration ./internal/repository/...
+	go test -race -count=1 -tags integration ./internal/repository/... ./internal/consumer/...
 
 docker-build:
 	docker build -f deploy/Dockerfile -t trip-service .

@@ -24,6 +24,10 @@ type (
 		Save(ctx context.Context, key uuid.UUID, record model.IdempotencyRecord, createdAt time.Time) error
 	}
 
+	commandRepository interface {
+		Save(ctx context.Context, commandID, tripID uuid.UUID) (bool, error)
+	}
+
 	txManager interface {
 		Do(ctx context.Context, fn func(ctx context.Context) error) error
 	}
