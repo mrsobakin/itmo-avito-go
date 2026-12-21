@@ -25,6 +25,7 @@ var (
 type deps struct {
 	trips     *MocktripRepository
 	completed *Mockcounter
+	events    *MockeventPublisher
 	usecase   *finish.Usecase
 }
 
@@ -34,8 +35,8 @@ func newDeps(t *testing.T) deps {
 	tx.EXPECT().Do(gomock.Any(), gomock.Any()).AnyTimes().
 		DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 
-	d := deps{trips: NewMocktripRepository(ctrl), completed: NewMockcounter(ctrl)}
-	d.usecase = finish.New(d.trips, tx, d.completed, slog.New(slog.DiscardHandler), func() time.Time { return now })
+	d := deps{trips: NewMocktripRepository(ctrl), completed: NewMockcounter(ctrl), events: NewMockeventPublisher(ctrl)}
+	d.usecase = finish.New(d.trips, tx, d.completed, d.events, slog.New(slog.DiscardHandler), func() time.Time { return now })
 
 	return d
 }
@@ -69,11 +70,54 @@ func TestFinish(t *testing.T) {
 		Reason: "trip finished",
 	}).Return(nil)
 	d.completed.EXPECT().Inc(gomock.Any())
+	d.events.EXPECT().TripCompleted(gomock.Any(), want).Return(nil)
 
 	got, err := d.usecase.Finish(context.Background(), active.ID)
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestFinishWritesEventInTransaction(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tx := NewMocktxManager(ctrl)
+	trips := NewMocktripRepository(ctrl)
+	events := NewMockeventPublisher(ctrl)
+	completed := NewMockcounter(ctrl)
+	usecase := finish.New(trips, tx, completed, events, slog.New(slog.DiscardHandler), func() time.Time { return now })
+
+	type txKey struct{}
+
+	active := activeTrip()
+
+	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+		return fn(context.WithValue(ctx, txKey{}, true))
+	})
+	trips.EXPECT().GetForUpdate(gomock.Any(), active.ID).Return(active, nil)
+	trips.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
+	trips.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
+	events.EXPECT().TripCompleted(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ trip.Trip) error {
+		assert.Equal(t, true, ctx.Value(txKey{}))
+		return nil
+	})
+	completed.EXPECT().Inc(gomock.Any())
+
+	_, err := usecase.Finish(t.Context(), active.ID)
+
+	require.NoError(t, err)
+}
+
+func TestFinishOutboxErrorFails(t *testing.T) {
+	d := newDeps(t)
+	active := activeTrip()
+	d.trips.EXPECT().GetForUpdate(gomock.Any(), active.ID).Return(active, nil)
+	d.trips.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
+	d.trips.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
+	d.events.EXPECT().TripCompleted(gomock.Any(), gomock.Any()).Return(errDB)
+
+	_, err := d.usecase.Finish(context.Background(), active.ID)
+
+	require.ErrorIs(t, err, errDB)
 }
 
 func TestFinishCompletedTrip(t *testing.T) {

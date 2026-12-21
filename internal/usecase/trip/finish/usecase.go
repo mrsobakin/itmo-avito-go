@@ -16,6 +16,7 @@ type Usecase struct {
 	trips     tripRepository
 	txManager txManager
 	completed counter
+	events    eventPublisher
 	logger    *slog.Logger
 	now       func() time.Time
 }
@@ -24,6 +25,7 @@ func New(
 	trips tripRepository,
 	txManager txManager,
 	completed counter,
+	events eventPublisher,
 	logger *slog.Logger,
 	now func() time.Time,
 ) *Usecase {
@@ -31,6 +33,7 @@ func New(
 		trips:     trips,
 		txManager: txManager,
 		completed: completed,
+		events:    events,
 		logger:    logger,
 		now:       now,
 	}
@@ -56,12 +59,17 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 			return err
 		}
 
-		return u.trips.AddStatusHistory(ctx, model.StatusChange{
+		err = u.trips.AddStatusHistory(ctx, model.StatusChange{
 			TripID: id,
 			From:   &from,
 			To:     value.Status,
 			Reason: "trip finished",
 		})
+		if err != nil {
+			return err
+		}
+
+		return u.events.TripCompleted(ctx, value)
 	})
 	if err != nil {
 		return trip.Trip{}, fmt.Errorf("finish trip: %w", err)

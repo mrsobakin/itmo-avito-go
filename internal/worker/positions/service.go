@@ -2,6 +2,7 @@ package positions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -14,16 +15,17 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/breaker"
 	"github.com/mrsobakin/itmo-avito-go/internal/model"
 )
 
 type Options struct {
-	CheckInterval  time.Duration
-	StaleAfter     time.Duration
-	Workers        int
-	QueueSize      int
-	ScanBatchSize  uint64
-	RequestTimeout time.Duration
+	CheckInterval time.Duration
+	StaleAfter    time.Duration
+	Workers       int
+	QueueSize     int
+	ScanBatchSize uint64
+	TaskTimeout   time.Duration
 }
 
 type Deps struct {
@@ -216,20 +218,24 @@ func (s *Service) process(ctx context.Context, t *task) {
 	)
 	defer span.End()
 
-	requestCtx, cancel := context.WithTimeout(ctx, s.opts.RequestTimeout)
+	taskCtx, cancel := context.WithTimeout(ctx, s.opts.TaskTimeout)
 	defer cancel()
 
 	start := time.Now()
-	err := s.deps.Push.RequestPosition(requestCtx, t.trip)
+	err := s.deps.Push.RequestPosition(taskCtx, t.trip)
 	elapsed := time.Since(start).Seconds()
 
 	result := requestSuccess
-	if err != nil {
+	switch {
+	case errors.Is(err, breaker.ErrOpen):
+		result = requestError
+		s.deps.Logger.DebugContext(ctx, "position request rejected by circuit breaker", "trip_id", t.trip.ID)
+	case err != nil:
 		result = requestError
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "request position")
 		s.deps.Logger.WarnContext(ctx, "position request failed", "trip_id", t.trip.ID, "error", err)
-	} else {
+	default:
 		s.deps.Logger.DebugContext(ctx, "position requested", "trip_id", t.trip.ID)
 	}
 

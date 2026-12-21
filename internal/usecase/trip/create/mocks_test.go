@@ -155,6 +155,45 @@ func (mr *MockidempotencyRepositoryMockRecorder) Save(ctx, key, record, createdA
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockidempotencyRepository)(nil).Save), ctx, key, record, createdAt)
 }
 
+// MockcommandRepository is a mock of commandRepository interface.
+type MockcommandRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockcommandRepositoryMockRecorder
+	isgomock struct{}
+}
+
+// MockcommandRepositoryMockRecorder is the mock recorder for MockcommandRepository.
+type MockcommandRepositoryMockRecorder struct {
+	mock *MockcommandRepository
+}
+
+// NewMockcommandRepository creates a new mock instance.
+func NewMockcommandRepository(ctrl *gomock.Controller) *MockcommandRepository {
+	mock := &MockcommandRepository{ctrl: ctrl}
+	mock.recorder = &MockcommandRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockcommandRepository) EXPECT() *MockcommandRepositoryMockRecorder {
+	return m.recorder
+}
+
+// Save mocks base method.
+func (m *MockcommandRepository) Save(ctx context.Context, commandID, tripID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Save", ctx, commandID, tripID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Save indicates an expected call of Save.
+func (mr *MockcommandRepositoryMockRecorder) Save(ctx, commandID, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Save", reflect.TypeOf((*MockcommandRepository)(nil).Save), ctx, commandID, tripID)
+}
+
 // MocktxManager is a mock of txManager interface.
 type MocktxManager struct {
 	ctrl     *gomock.Controller
