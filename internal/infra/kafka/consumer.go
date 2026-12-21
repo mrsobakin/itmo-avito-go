@@ -15,6 +15,8 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/retry"
 )
 
 const fetchMaxWait = 500 * time.Millisecond
@@ -26,6 +28,7 @@ type ConsumerOptions struct {
 	Topic          string
 	Group          string
 	RequestTimeout time.Duration
+	Backoff        retry.Backoff
 }
 
 type ConsumerDeps struct {
@@ -247,16 +250,18 @@ func (c *Consumer) run(w *worker) {
 func (c *Consumer) process(w *worker, r *kgo.Record) bool {
 	msg := fromRecord(r)
 
-	for {
+	for attempt := 0; ; attempt++ {
 		err := c.handle(msg)
 		if err == nil {
 			break
 		}
 
-		c.deps.Logger.ErrorContext(c.handleCtx, "message handling failed, retrying",
-			"topic", r.Topic, "partition", r.Partition, "offset", r.Offset, "error", err)
+		delay := c.opts.Backoff.Delay(attempt)
+		c.deps.Logger.WarnContext(c.handleCtx, "message handling failed, retrying",
+			"topic", r.Topic, "partition", r.Partition, "offset", r.Offset,
+			"attempt", attempt+1, "retry_in", delay.String(), "error", err)
 
-		timer := time.NewTimer(c.opts.RequestTimeout)
+		timer := time.NewTimer(delay)
 		select {
 		case <-w.quit:
 			timer.Stop()

@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/breaker"
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/retry"
 )
 
 type Config struct {
@@ -21,6 +25,7 @@ type Config struct {
 	Positions         Positions
 	Push              Push
 	Broker            Broker
+	Outbox            Outbox
 }
 
 type Positions struct {
@@ -34,15 +39,27 @@ type Positions struct {
 type Push struct {
 	GRPCAddr       string
 	RequestTimeout time.Duration
+	TaskTimeout    time.Duration
+	MaxAttempts    int
+	Backoff        retry.Backoff
+	RateLimitRPS   float64
+	RateLimitBurst int
+	Breaker        breaker.Options
 }
 
 type Broker struct {
 	Brokers        []string
 	RequestTimeout time.Duration
+	Backoff        retry.Backoff
 	EventsTopic    string
 	CommandsTopic  string
 	DLQTopic       string
 	ConsumerGroup  string
+}
+
+type Outbox struct {
+	PollInterval time.Duration
+	BatchSize    uint64
 }
 
 type HTTP struct {
@@ -95,14 +112,29 @@ func Load() (Config, error) {
 		Push: Push{
 			GRPCAddr:       l.string("PUSH_GRPC_ADDR"),
 			RequestTimeout: l.duration("PUSH_REQUEST_TIMEOUT"),
+			TaskTimeout:    l.duration("PUSH_TASK_TIMEOUT"),
+			MaxAttempts:    l.positiveInt("PUSH_RETRY_MAX_ATTEMPTS"),
+			Backoff:        l.backoff("PUSH_BACKOFF"),
+			RateLimitRPS:   l.positiveFloat("PUSH_RATE_LIMIT_RPS"),
+			RateLimitBurst: l.positiveInt("PUSH_RATE_LIMIT_BURST"),
+			Breaker: breaker.Options{
+				FailureThreshold: l.positiveInt("PUSH_BREAKER_FAILURE_THRESHOLD"),
+				OpenTimeout:      l.duration("PUSH_BREAKER_OPEN_TIMEOUT"),
+				SuccessThreshold: l.positiveInt("PUSH_BREAKER_SUCCESS_THRESHOLD"),
+			},
 		},
 		Broker: Broker{
 			Brokers:        l.list("BROKER_BROKERS"),
 			RequestTimeout: l.duration("BROKER_REQUEST_TIMEOUT"),
+			Backoff:        l.backoff("BROKER_BACKOFF"),
 			EventsTopic:    l.string("TRIP_EVENTS_TOPIC"),
 			CommandsTopic:  l.string("TRIP_COMMANDS_TOPIC"),
 			DLQTopic:       l.string("TRIP_COMMANDS_DLQ_TOPIC"),
 			ConsumerGroup:  l.string("CONSUMER_GROUP"),
+		},
+		Outbox: Outbox{
+			PollInterval: l.duration("OUTBOX_POLL_INTERVAL"),
+			BatchSize:    l.positiveUint("OUTBOX_BATCH_SIZE"),
 		},
 	}
 
@@ -118,6 +150,15 @@ func Load() (Config, error) {
 
 	if cfg.Broker.RequestTimeout >= cfg.HTTP.WriteTimeout {
 		return Config{}, errors.New("BROKER_REQUEST_TIMEOUT must be less than HTTP_WRITE_TIMEOUT")
+	}
+
+	if cfg.Push.TaskTimeout < cfg.Push.RequestTimeout {
+		return Config{}, errors.New("PUSH_TASK_TIMEOUT must not be less than PUSH_REQUEST_TIMEOUT")
+	}
+
+	if err := errors.Join(validateBackoff("PUSH_BACKOFF", cfg.Push.Backoff),
+		validateBackoff("BROKER_BACKOFF", cfg.Broker.Backoff)); err != nil {
+		return Config{}, err
 	}
 
 	return cfg, nil
@@ -173,6 +214,56 @@ func (l *loader) duration(name string) time.Duration {
 	}
 
 	return parsed
+}
+
+func (l *loader) float(name string) float64 {
+	value := l.string(name)
+	if value == "" {
+		return 0
+	}
+
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+		l.fail("%s must be a number", name)
+	}
+
+	return parsed
+}
+
+func (l *loader) positiveFloat(name string) float64 {
+	value := l.float(name)
+	if value <= 0 && os.Getenv(name) != "" {
+		l.fail("%s must be positive", name)
+	}
+
+	return value
+}
+
+func (l *loader) backoff(prefix string) retry.Backoff {
+	return retry.Backoff{
+		Initial:    l.duration(prefix + "_INITIAL"),
+		Max:        l.duration(prefix + "_MAX"),
+		Multiplier: l.float(prefix + "_MULTIPLIER"),
+		Jitter:     l.float(prefix + "_JITTER"),
+	}
+}
+
+func validateBackoff(prefix string, b retry.Backoff) error {
+	var err error
+
+	if b.Initial > b.Max {
+		err = errors.Join(err, fmt.Errorf("%s_INITIAL must not exceed %s_MAX", prefix, prefix))
+	}
+
+	if b.Multiplier < 1 {
+		err = errors.Join(err, fmt.Errorf("%s_MULTIPLIER must be at least 1", prefix))
+	}
+
+	if b.Jitter < 0 || b.Jitter >= 1 {
+		err = errors.Join(err, fmt.Errorf("%s_JITTER must be in [0, 1)", prefix))
+	}
+
+	return err
 }
 
 func (l *loader) int32(name string) int32 {

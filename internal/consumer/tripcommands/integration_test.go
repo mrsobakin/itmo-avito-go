@@ -26,6 +26,7 @@ import (
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/postgres"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/postgres/pgtest"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/postgres/transaction"
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/retry"
 	commandrepo "github.com/mrsobakin/itmo-avito-go/internal/repository/command"
 	idempotencyrepo "github.com/mrsobakin/itmo-avito-go/internal/repository/idempotency"
 	triprepo "github.com/mrsobakin/itmo-avito-go/internal/repository/trip"
@@ -104,6 +105,7 @@ func (p pipeline) start(t *testing.T, dlqTopic string, timeout time.Duration) st
 		Topic:          p.topic,
 		Group:          group,
 		RequestTimeout: timeout,
+		Backoff:        retry.Backoff{Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2, Jitter: 0.2},
 	}, kafka.ConsumerDeps{Handler: handler.Handle, Logger: logger, Tracer: tracer, Meter: meter})
 	require.NoError(t, err)
 

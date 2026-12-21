@@ -37,7 +37,7 @@ test:
 	@go tool cover -func=coverage.out | tail -1 | sed 's/^total:/coverage total:/'
 
 test-integration:
-	go test -race -count=1 -tags integration ./internal/repository/... ./internal/consumer/...
+	go test -race -count=1 -tags integration ./internal/repository/... ./internal/consumer/... ./internal/worker/...
 
 docker-build:
 	docker build -f deploy/Dockerfile -t trip-service .

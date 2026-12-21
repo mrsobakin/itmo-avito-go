@@ -27,13 +27,16 @@ import (
 	createhttp "github.com/mrsobakin/itmo-avito-go/internal/http/trip/create"
 	finishhttp "github.com/mrsobakin/itmo-avito-go/internal/http/trip/finish"
 	gethttp "github.com/mrsobakin/itmo-avito-go/internal/http/trip/get"
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/breaker"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/kafka"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/postgres"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/postgres/transaction"
+	"github.com/mrsobakin/itmo-avito-go/internal/infra/ratelimit"
 	"github.com/mrsobakin/itmo-avito-go/internal/infra/telemetry"
 	"github.com/mrsobakin/itmo-avito-go/internal/producer/tripevents"
 	commandrepo "github.com/mrsobakin/itmo-avito-go/internal/repository/command"
 	idempotencyrepo "github.com/mrsobakin/itmo-avito-go/internal/repository/idempotency"
+	outboxrepo "github.com/mrsobakin/itmo-avito-go/internal/repository/outbox"
 	positionrepo "github.com/mrsobakin/itmo-avito-go/internal/repository/position"
 	triprepo "github.com/mrsobakin/itmo-avito-go/internal/repository/trip"
 	positionlist "github.com/mrsobakin/itmo-avito-go/internal/usecase/position/list"
@@ -41,6 +44,7 @@ import (
 	"github.com/mrsobakin/itmo-avito-go/internal/usecase/trip/create"
 	"github.com/mrsobakin/itmo-avito-go/internal/usecase/trip/finish"
 	"github.com/mrsobakin/itmo-avito-go/internal/usecase/trip/get"
+	"github.com/mrsobakin/itmo-avito-go/internal/worker/outbox"
 	"github.com/mrsobakin/itmo-avito-go/internal/worker/positions"
 )
 
@@ -51,6 +55,7 @@ type Container struct {
 	Server     *http.Server
 	GRPCServer *grpcserver.Server
 	Positions  *positions.Service
+	Outbox     *outbox.Service
 	Commands   *kafka.Consumer
 	pool       *pgxpool.Pool
 	push       *push.Client
@@ -100,8 +105,30 @@ func New(ctx context.Context, cfg config.Config) (_ *Container, err error) {
 	keys := idempotencyrepo.New(db)
 	commands := commandrepo.New(db)
 	tripPositions := positionrepo.New(db)
+	outboxEvents := outboxrepo.New(db)
 
-	c.push, err = push.New(cfg.Push.GRPCAddr, cfg.Push.RequestTimeout, c.telemetry.TracerProvider, meter)
+	pushLimiter, err := ratelimit.New(cfg.Push.RateLimitRPS, cfg.Push.RateLimitBurst, meter)
+	if err != nil {
+		return nil, err
+	}
+
+	pushBreaker, err := breaker.New(cfg.Push.Breaker, meter, c.Logger)
+	if err != nil {
+		return nil, err
+	}
+
+	c.push, err = push.New(push.Options{
+		Addr:           cfg.Push.GRPCAddr,
+		RequestTimeout: cfg.Push.RequestTimeout,
+		Backoff:        cfg.Push.Backoff,
+		MaxAttempts:    cfg.Push.MaxAttempts,
+	}, push.Deps{
+		Limiter:        pushLimiter,
+		Breaker:        pushBreaker,
+		TracerProvider: c.telemetry.TracerProvider,
+		Meter:          meter,
+		Logger:         c.Logger,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -111,18 +138,30 @@ func New(ctx context.Context, cfg config.Config) (_ *Container, err error) {
 		return nil, err
 	}
 
-	events, err := tripevents.New(c.producer, cfg.Broker.EventsTopic, meter, now)
+	c.Outbox, err = outbox.New(outbox.Options{
+		PollInterval: cfg.Outbox.PollInterval,
+		BatchSize:    cfg.Outbox.BatchSize,
+		Topic:        cfg.Broker.EventsTopic,
+		Backoff:      cfg.Broker.Backoff,
+	}, outbox.Deps{
+		Events:   outboxEvents,
+		Tx:       txManager,
+		Producer: c.producer,
+		Meter:    meter,
+		Tracer:   tracer,
+		Logger:   c.Logger,
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	c.Positions, err = positions.New(positions.Options{
-		CheckInterval:  cfg.Positions.CheckInterval,
-		StaleAfter:     cfg.Positions.StaleAfter,
-		Workers:        cfg.Positions.Workers,
-		QueueSize:      cfg.Positions.QueueSize,
-		ScanBatchSize:  cfg.Positions.ScanBatchSize,
-		RequestTimeout: cfg.Push.RequestTimeout,
+		CheckInterval: cfg.Positions.CheckInterval,
+		StaleAfter:    cfg.Positions.StaleAfter,
+		Workers:       cfg.Positions.Workers,
+		QueueSize:     cfg.Positions.QueueSize,
+		ScanBatchSize: cfg.Positions.ScanBatchSize,
+		TaskTimeout:   cfg.Push.TaskTimeout,
 	}, positions.Deps{
 		Trips:     trips,
 		Push:      c.push,
@@ -137,7 +176,7 @@ func New(ctx context.Context, cfg config.Config) (_ *Container, err error) {
 
 	createTrip := create.New(trips, keys, commands, txManager, tripsCreated, c.Logger, cfg.IdempotencyKeyTTL, now)
 	getTrip := get.New(trips)
-	finishTrip := finish.New(trips, txManager, tripsCompleted, events, c.Logger, now)
+	finishTrip := finish.New(trips, txManager, tripsCompleted, tripevents.New(outboxEvents, now), c.Logger, now)
 	savePosition := positionsave.New(trips, tripPositions, txManager, positionsSaved, c.Positions, now)
 	listPositions := positionlist.New(trips, tripPositions)
 
@@ -182,6 +221,7 @@ func New(ctx context.Context, cfg config.Config) (_ *Container, err error) {
 		Topic:          cfg.Broker.CommandsTopic,
 		Group:          cfg.Broker.ConsumerGroup,
 		RequestTimeout: cfg.Broker.RequestTimeout,
+		Backoff:        cfg.Broker.Backoff,
 	}, kafka.ConsumerDeps{
 		Handler: commandHandler.Handle,
 		Logger:  c.Logger,

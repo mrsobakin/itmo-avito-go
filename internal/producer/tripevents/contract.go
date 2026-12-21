@@ -4,9 +4,9 @@ package tripevents
 import (
 	"context"
 
-	"github.com/mrsobakin/itmo-avito-go/internal/infra/kafka"
+	"github.com/mrsobakin/itmo-avito-go/internal/model"
 )
 
-type producer interface {
-	Publish(ctx context.Context, msg kafka.Message) error
+type outbox interface {
+	Add(ctx context.Context, event model.OutboxEvent) error
 }

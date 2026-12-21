@@ -13,44 +13,44 @@ import (
 	context "context"
 	reflect "reflect"
 
-	kafka "github.com/mrsobakin/itmo-avito-go/internal/infra/kafka"
+	model "github.com/mrsobakin/itmo-avito-go/internal/model"
 	gomock "go.uber.org/mock/gomock"
 )
 
-// Mockproducer is a mock of producer interface.
-type Mockproducer struct {
+// Mockoutbox is a mock of outbox interface.
+type Mockoutbox struct {
 	ctrl     *gomock.Controller
-	recorder *MockproducerMockRecorder
+	recorder *MockoutboxMockRecorder
 	isgomock struct{}
 }
 
-// MockproducerMockRecorder is the mock recorder for Mockproducer.
-type MockproducerMockRecorder struct {
-	mock *Mockproducer
+// MockoutboxMockRecorder is the mock recorder for Mockoutbox.
+type MockoutboxMockRecorder struct {
+	mock *Mockoutbox
 }
 
-// NewMockproducer creates a new mock instance.
-func NewMockproducer(ctrl *gomock.Controller) *Mockproducer {
-	mock := &Mockproducer{ctrl: ctrl}
-	mock.recorder = &MockproducerMockRecorder{mock}
+// NewMockoutbox creates a new mock instance.
+func NewMockoutbox(ctrl *gomock.Controller) *Mockoutbox {
+	mock := &Mockoutbox{ctrl: ctrl}
+	mock.recorder = &MockoutboxMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *Mockproducer) EXPECT() *MockproducerMockRecorder {
+func (m *Mockoutbox) EXPECT() *MockoutboxMockRecorder {
 	return m.recorder
 }
 
-// Publish mocks base method.
-func (m *Mockproducer) Publish(ctx context.Context, msg kafka.Message) error {
+// Add mocks base method.
+func (m *Mockoutbox) Add(ctx context.Context, event model.OutboxEvent) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Publish", ctx, msg)
+	ret := m.ctrl.Call(m, "Add", ctx, event)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// Publish indicates an expected call of Publish.
-func (mr *MockproducerMockRecorder) Publish(ctx, msg any) *gomock.Call {
+// Add indicates an expected call of Add.
+func (mr *MockoutboxMockRecorder) Add(ctx, event any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Publish", reflect.TypeOf((*Mockproducer)(nil).Publish), ctx, msg)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Add", reflect.TypeOf((*Mockoutbox)(nil).Add), ctx, event)
 }

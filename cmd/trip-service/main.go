@@ -51,6 +51,7 @@ func run() error {
 	}
 
 	c.Positions.Start(context.WithoutCancel(appCtx))
+	c.Outbox.Start(context.WithoutCancel(appCtx))
 
 	serverErrors := make(chan error, servers)
 	go func() {
@@ -96,6 +97,11 @@ func run() error {
 
 	if stopErr := c.Positions.Stop(shutdownCtx); stopErr != nil {
 		logger.Error("position poller did not drain in time, forcing exit", "error", stopErr)
+		err = errors.Join(err, stopErr)
+	}
+
+	if stopErr := c.Outbox.Stop(shutdownCtx); stopErr != nil {
+		logger.Error("outbox publisher did not stop in time, forcing exit", "error", stopErr)
 		err = errors.Join(err, stopErr)
 	}
 

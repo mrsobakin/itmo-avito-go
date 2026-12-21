@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,12 +65,12 @@ func newEnv(t *testing.T, configure func(*Options)) env {
 	}
 
 	opts := Options{
-		CheckInterval:  30 * time.Second,
-		StaleAfter:     staleAfter,
-		Workers:        2,
-		QueueSize:      10,
-		ScanBatchSize:  batchSize,
-		RequestTimeout: time.Second,
+		CheckInterval: 30 * time.Second,
+		StaleAfter:    staleAfter,
+		Workers:       2,
+		QueueSize:     10,
+		ScanBatchSize: batchSize,
+		TaskTimeout:   time.Second,
 	}
 	if configure != nil {
 		configure(&opts)
@@ -507,4 +508,21 @@ func TestStopTimeoutDoesNotWaitForStuckScanner(t *testing.T) {
 	close(release)
 	e.service.scanner.Wait()
 	e.service.workers.Wait()
+}
+
+func TestTaskTimeoutBoundsPushCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t, func(o *Options) { o.TaskTimeout = 3 * time.Second })
+		e.push.EXPECT().RequestPosition(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, _ model.StaleTrip) error {
+				<-ctx.Done()
+				return ctx.Err()
+			})
+
+		start := time.Now()
+		e.service.process(t.Context(), &task{trip: staleTrips(1)[0]})
+
+		assert.Equal(t, 3*time.Second, time.Since(start))
+		assert.Equal(t, int64(1), e.count(t, "tripgo.position_requests", requestError))
+	})
 }

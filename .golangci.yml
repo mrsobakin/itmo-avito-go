@@ -84,6 +84,11 @@ linters:
       - common-false-positives
       - legacy
       - std-error-handling
+    rules:
+      - path: internal/infra/retry/
+        linters:
+          - gosec
+        text: G404
     paths:
       - third_party$
       - builtin$

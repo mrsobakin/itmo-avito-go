@@ -78,19 +78,46 @@ func TestFinish(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestFinishPublishErrorDoesNotFail(t *testing.T) {
+func TestFinishWritesEventInTransaction(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tx := NewMocktxManager(ctrl)
+	trips := NewMocktripRepository(ctrl)
+	events := NewMockeventPublisher(ctrl)
+	completed := NewMockcounter(ctrl)
+	usecase := finish.New(trips, tx, completed, events, slog.New(slog.DiscardHandler), func() time.Time { return now })
+
+	type txKey struct{}
+
+	active := activeTrip()
+
+	tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+		return fn(context.WithValue(ctx, txKey{}, true))
+	})
+	trips.EXPECT().GetForUpdate(gomock.Any(), active.ID).Return(active, nil)
+	trips.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
+	trips.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
+	events.EXPECT().TripCompleted(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ trip.Trip) error {
+		assert.Equal(t, true, ctx.Value(txKey{}))
+		return nil
+	})
+	completed.EXPECT().Inc(gomock.Any())
+
+	_, err := usecase.Finish(t.Context(), active.ID)
+
+	require.NoError(t, err)
+}
+
+func TestFinishOutboxErrorFails(t *testing.T) {
 	d := newDeps(t)
 	active := activeTrip()
 	d.trips.EXPECT().GetForUpdate(gomock.Any(), active.ID).Return(active, nil)
 	d.trips.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
 	d.trips.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
-	d.completed.EXPECT().Inc(gomock.Any())
-	d.events.EXPECT().TripCompleted(gomock.Any(), gomock.Any()).Return(errors.New("broker unavailable"))
+	d.events.EXPECT().TripCompleted(gomock.Any(), gomock.Any()).Return(errDB)
 
-	got, err := d.usecase.Finish(context.Background(), active.ID)
+	_, err := d.usecase.Finish(context.Background(), active.ID)
 
-	require.NoError(t, err)
-	assert.Equal(t, trip.StatusCompleted, got.Status)
+	require.ErrorIs(t, err, errDB)
 }
 
 func TestFinishCompletedTrip(t *testing.T) {

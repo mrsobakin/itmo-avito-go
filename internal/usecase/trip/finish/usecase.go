@@ -59,12 +59,17 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 			return err
 		}
 
-		return u.trips.AddStatusHistory(ctx, model.StatusChange{
+		err = u.trips.AddStatusHistory(ctx, model.StatusChange{
 			TripID: id,
 			From:   &from,
 			To:     value.Status,
 			Reason: "trip finished",
 		})
+		if err != nil {
+			return err
+		}
+
+		return u.events.TripCompleted(ctx, value)
 	})
 	if err != nil {
 		return trip.Trip{}, fmt.Errorf("finish trip: %w", err)
@@ -72,10 +77,6 @@ func (u *Usecase) Finish(ctx context.Context, id uuid.UUID) (trip.Trip, error) {
 
 	u.completed.Inc(ctx)
 	u.logger.InfoContext(ctx, "trip completed", "trip_id", value.ID)
-
-	if err := u.events.TripCompleted(ctx, value); err != nil {
-		u.logger.ErrorContext(ctx, "trip completed event lost", "trip_id", value.ID, "error", err)
-	}
 
 	return value, nil
 }
